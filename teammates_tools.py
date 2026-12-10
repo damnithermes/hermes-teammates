@@ -101,6 +101,19 @@ SPECS = {
         'Cancel a running teammate. A Kanban card it was working on is blocked with the reason.',
         {'run_id': _RUN_ID, 'reason': _p('string', 'Why it is being stopped (shown on the Kanban card).')},
         ['run_id']),
+    'crew_ask': (
+        'One-round crew ask for the tiered review gate. Asks seats in parallel and returns one ruling each: '
+        'role, verdict token (TRUE|FALSE|UNDECIDED|MISSING), reason, and attack. Seats that do not answer are '
+        'MISSING with their reason - never dropped. Seats are configured roster names; omit `seats` to ask the whole roster. '
+        'This is the trigger for a proposal review round.',
+        {'question': _p('string', 'The proposal or question to review.', minLength=1), 
+         'seats': _p('array', 'Seat names to ask, from teammates_roster. Omit to ask the whole roster.',
+                     items={'type': 'string'}, minItems=1, maxItems=8, uniqueItems=True),
+         'evidence': _p('string', 'Evidence for the review, inlined into every brief (a seat may not be able to read a path).',
+                        minLength=0, maxLength=12000),
+         'wait_seconds': _p('number', 'Seconds to wait for responses, 0-300 (default 30).', 
+                            minimum=0, maximum=300, default=30)},
+        ['question', 'evidence']),
 }
 
 
@@ -113,6 +126,7 @@ _BRIDGE_EXAMPLES = {
     'teammate_chain': ('Create chain', {'steps': [{'title': 'Review the diff', 'teammate': 'reviewer'}]}),
     'teammate_check': ('Check a run', {'run_id': 'RUN_ID'}),
     'teammate_wait': ('Wait for runs', {'run_ids': ['RUN_ID']}),
+    'crew_ask': ('One-round crew ask', {'question': 'Should we implement feature X?', 'evidence': 'Evidence for the proposal.'}),
 }
 
 
@@ -166,6 +180,11 @@ def handler(name, get_service):
             elif name == 'teammate_message':
                 value = service.message(session_id, args.get('run_id'), args.get('message'),
                                         parent_agent=kwargs.get('parent_agent'))
+            elif name == 'crew_ask':
+                from . import crew as crew_module
+                value = crew_module.crew_ask(
+                    service, session_id, args.get('question'), args.get('seats'),
+                    args.get('evidence', ''), args.get('wait_seconds', 30))
             else:
                 value = service.stop(session_id, args.get('run_id'), args.get('reason', ''))
             return json.dumps(value, ensure_ascii=False)

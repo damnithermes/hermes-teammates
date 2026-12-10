@@ -95,6 +95,8 @@ def register(ctx):
                 service = TeammatesService(host, host.store_factory, read_settings)
             return service
     config = teammates_config.parse(read_settings())
+    # The roster is the single source of truth for seats: this module must not
+    # inject default crew seats, or retiring a seat in config would not retire it.
     names = [name for name in config['teammates'] if name not in config['invalid_teammates']]
     for name in teammates_tools.SPECS:
         schema = teammates_tools.schema(name, names)
