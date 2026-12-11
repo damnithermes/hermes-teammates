@@ -14,13 +14,25 @@ def _ctx(**extra):
                            register_command=lambda *args, **kwargs: None, **extra)
 
 
-def test_both_skills_register_report_first(plugin):
+def test_the_skills_register_report_first_then_the_playbooks(plugin):
     calls = []
     plugin.register(_ctx(register_skill=lambda *args, **kwargs: calls.append((args, kwargs))))
-    assert [args[0] for args, _ in calls] == ['teammates-report-problem', 'teammates-workflow']
+    assert [args[0] for args, _ in calls] == ['teammates-report-problem', 'teammates-workflow', 'crew-at-decision']
     (name, path), kwargs = calls[1]
     assert path == SKILL and path.is_file()
     assert kwargs == dict(description=DESCRIPTION, frontmatter={'name': name, 'description': DESCRIPTION})
+
+
+def test_crew_skill_registers_with_its_own_description(plugin):
+    calls = []
+    plugin.register(_ctx(register_skill=lambda *args, **kwargs: calls.append((args, kwargs))))
+    (name, path), kwargs = calls[2]
+    assert name == 'crew-at-decision' and path.is_file()
+    text = path.read_text()
+    assert text.split('---')[1].strip().splitlines() == [
+        'name: crew-at-decision',
+        'description: "Hermes Teammates: run the one-round crew review on a proposal"']
+    assert kwargs['description'] == 'Hermes Teammates: run the one-round crew review on a proposal'
 
 
 def test_workflow_skill_is_optional(plugin, tmp_path):

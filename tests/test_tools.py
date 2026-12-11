@@ -33,7 +33,7 @@ def test_schemas_and_registration_are_lazy_and_dynamic(plugin):
         def subagent_lifecycle(self):
             raise AssertionError('registration must not create service')
     plugin.register(Context())
-    assert set(tools) == set(SPECS) and len(tools) == 8 and set(commands) == {'teammates'}
+    assert set(tools) == set(SPECS) and set(commands) == {'teammates'}
     assign = tools['teammate_assign']['schema']
     assert 'worker' in assign['description']
     assert 'enum' not in assign['parameters']['properties']['teammate']

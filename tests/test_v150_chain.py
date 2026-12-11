@@ -305,7 +305,7 @@ def test_lane_hint_bound_for_unbounded_config_lane(plugin):
 
 def test_chain_schema_and_total_handler(board):
     from hermes_teammates.teammates_tools import SPECS, handler, schema
-    assert len(SPECS) == 8
+    assert 'teammate_chain' in SPECS
     parameters = schema('teammate_chain')['parameters']
     assert parameters['required'] == ['steps']
     props = parameters['properties']

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.9.0 (2026-12-11)
+
+The crew review gets its trigger. One new tool argument set and one new skill; existing tools, settings, error
+codes and behaviour are unchanged without `proposal_id`.
+
+- **`crew_ask` reviews a proposal on its card (#t_29d386da).** `proposal_id` reads the card, takes its title as the
+  question and its body as evidence, asks every seat in one round and records the round as a comment on the same
+  card. The reply carries the review label (`Review: crew 3/4 · 1 missing`), the desktop action (a genui `button`
+  block whose message is `crew <proposal-id>`) and plain text for a surface with no buttons.
+  `state_only` returns that label and action without asking anyone — what a presentation carries. A `Review:`
+  line decides the route: `none` carries no action (Tier 0), `self` and `crew` carry one. An edited card reports
+  `stale, proposal changed since`, so a recorded round is never quoted for a different version.
+- **The verdict tokens are the gate's** — UNSOUND, DECIDABLE-WITH-FIXES, PROCEED-WITH-FIXES, UNINFORMATIVE, plus
+  MISSING for a seat that did not answer. An answer in another word (`TRUE`, `FALSE`) is reported as
+  `UNINFORMATIVE` with the raw token and its attack kept, instead of being silently dropped.
+- **A round where every assign failed still answers.** `wait` is no longer called with an empty run list (which
+  it rejects), so each seat's MISSING row and the assign's own message survive.
+- **Blindness is enforced, not assumed.** A line stating the presenter's recommendation is stripped from the
+  question and the evidence before any seat sees them; the count is reported as `blind.removed_lines`.
+- **`crew-at-decision` skill.** `crew <proposal-id>` on a button-less surface runs the same round in one call, and
+  the presentation rules for Tier 1/2 (label plus action) and Tier 0 (no action) live there.
+
 ## 1.8.0 (2026-11-14)
 
 A second bundled skill and doc fixes. Tools, settings and behaviour are unchanged from 1.7.0.

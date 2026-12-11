@@ -326,6 +326,7 @@ Ask in plain language:
 | `teammate_wait` | Waits for any or all of 1–16 unique run IDs in this conversation; returns `done`, `pending`, and `timed_out` |
 | `teammate_message` | Steers a running teammate |
 | `teammate_stop` | Cancels a run |
+| `crew_ask` | One-round crew review of a proposal: `proposal_id` (its card supplies the question and evidence), optional `question`, `seats`, `evidence`, `wait_seconds`, `record`, `state_only`. Returns one ruling per seat — `role`, the gate's verdict token, `reason`, `attack` — and, for a card, the review label, the desktop action and plain text. `state_only` returns the label and action without asking anyone |
 
 Use `teammate_assign(wait_seconds=...)` when you need one result now; use `teammate_wait` for several runs or when you have work to do meanwhile.
 These tools include relay guidance with finished summaries: preserve specialist findings, citations and verdict

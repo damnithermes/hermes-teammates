@@ -1,4 +1,4 @@
-"""hermes-teammates v1.8.0 registration; state opens only on first use."""
+"""hermes-teammates v1.9.0 registration; state opens only on first use."""
 import logging
 import os
 import threading
@@ -12,6 +12,8 @@ REPORT_SKILL = 'teammates-report-problem'
 REPORT_DESCRIPTION = 'Hermes Teammates: report a bug or problem'
 WORKFLOW_SKILL = 'teammates-workflow'
 WORKFLOW_DESCRIPTION = 'Hermes Teammates: assign teammates, run Kanban card chains and approve Review'
+CREW_SKILL = 'crew-at-decision'
+CREW_DESCRIPTION = 'Hermes Teammates: run the one-round crew review on a proposal'
 
 
 def _register_skill(ctx, name, description, root):
@@ -37,6 +39,11 @@ def register_report_skill(ctx, root=Path(__file__).parent):
 def register_workflow_skill(ctx, root=Path(__file__).parent):
     """The working playbook: one-off runs, card chains, Review approval, routes and reasoning effort."""
     return _register_skill(ctx, WORKFLOW_SKILL, WORKFLOW_DESCRIPTION, root)
+
+
+def register_crew_skill(ctx, root=Path(__file__).parent):
+    """The trigger on a surface with no buttons: `crew <proposal-id>`."""
+    return _register_skill(ctx, CREW_SKILL, CREW_DESCRIPTION, root)
 
 
 LANE_HINT_ID = 'hermes-teammates.kanban-lane'
@@ -111,6 +118,7 @@ def register(ctx):
     ctx.register_command('teammates', handler=command, description='List teammates and lane tasks')
     register_report_skill(ctx)
     register_workflow_skill(ctx)
+    register_crew_skill(ctx)
     register_lane_hint(ctx, read_settings)
     def callback(method):
         def on_hook(**kwargs):
