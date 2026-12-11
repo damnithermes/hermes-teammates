@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.9.1 (2026-12-11)
+
+The trigger gets its producer, and the label matches the gate's wording.
+
+- **`crew_ask(tier=0|1|2, residual_risks=n)` writes the label (#t_29d386da).** The `Review:` line the
+  presentation reads had no writer, so 0 of 69 cards carried one and `state_only` answered `null`. The new
+  arguments write the gate's own line onto the card body (`Review: none`, `Review: self · residual risks: 2`,
+  `Review: crew · residual risks: 1`), idempotently, replacing an existing line in place instead of adding a
+  second one. Omit `tier` and nothing is written: an unclassified card stays unclassified.
+- **Labels carry the gate's residual-risk count.** `Review: crew · residual risks: 2 · not run` before a
+  round and `Review: crew 3/4 · 1 missing · residual risks: 2` after one, instead of the count being dropped.
+- **Blindness covers first-person stances.** `I'd go with option D.`, `We lean toward D.`, `My view: …`,
+  `In my opinion …`, `IMO …` are stripped from the brief alongside `Recommendation: …`; the typographic
+  apostrophe counts. A paraphrase with neither (`Option D is clearly right`) is still not caught, and the
+  tool description and the skill say so.
+- **The test suite pins its own board home.** `kanban_home()` reads `HERMES_KANBAN_HOME`, not
+  `HERMES_HOME`, so a run inherited whatever board the ambient dispatcher shell pointed at. The autouse
+  fixture pins the kanban home into the pytest tmp tree and one contract asserts the implicit board resolves
+  there.
+
 ## 1.9.0 (2026-12-11)
 
 The crew review gets its trigger. One new tool argument set and one new skill; existing tools, settings, error

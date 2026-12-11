@@ -109,11 +109,21 @@ SPECS = {
         'role, verdict token (the gate\'s: UNSOUND, DECIDABLE-WITH-FIXES, PROCEED-WITH-FIXES, UNINFORMATIVE, or MISSING), '
         'reason, and attack. Seats that do not answer are MISSING with their reason - never dropped, never a pass. '
         'The presenter\'s own recommendation is stripped before any seat sees the proposal. '
+        'Pass tier=0|1|2 with residual_risks to WRITE the review label onto the card first '
+        '(`Review: crew · residual risks: 2`) - that is the producer the presentation reads; without it a '
+        'card has no review state and carries no action. '
         'A text surface runs the same round on the message `crew <proposal-id>`.',
         {'proposal_id': _p('string', 'Kanban card id of the proposal (for example t_29d386da). Reads its title as the '
                                      'question and its body as evidence, and records the round as a card comment.',
                             minLength=1, maxLength=64),
          'board': _BOARD,
+         'tier': _p('integer', 'Classify the proposal and write the gate\'s `Review:` line onto the card: 0 = none '
+                               '(no action, the absence is the signal), 1 = self, 2 = crew. This is the producer '
+                               'the presentation reads; omit it and nothing is written.',
+                    enum=[0, 1, 2]),
+         'residual_risks': _p('integer', 'The residual-risk count the gate label carries (`residual risks: n`). '
+                                         'Written when tier is given; omitted means the line says `unstated`.',
+                              minimum=0, maximum=999),
          'question': _p('string', 'The proposal or question to review. Required unless proposal_id is given.',
                         minLength=1, maxLength=4000),
          'seats': _p('array', 'Seat names to ask, from teammates_roster. Omit to ask the whole roster.',
@@ -204,7 +214,8 @@ def handler(name, get_service):
                         service, session_id, args.get('question'), args.get('seats'),
                         args.get('evidence', ''), args.get('wait_seconds', 30),
                         proposal_id=args.get('proposal_id'), record=args.get('record', True),
-                        state_only=args.get('state_only', False), **board)
+                        state_only=args.get('state_only', False),
+                        tier=args.get('tier'), residual_risks=args.get('residual_risks'), **board)
             else:
                 value = service.stop(session_id, args.get('run_id'), args.get('reason', ''))
             return json.dumps(value, ensure_ascii=False)

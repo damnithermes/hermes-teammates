@@ -149,6 +149,29 @@ def test_recommendation_never_reaches_a_seat():
     assert 'Fit: 4 of 5 gates pass.' in brief and 'Risk: one open item.' in brief
 
 
+@pytest.mark.parametrize('stance', [
+    "I'd go with option D.",
+    'I’d go with option D.',
+    'We lean toward option D.',
+    'My view: option D is clearly the better one — I’d take it.',
+    'In my opinion D wins on cost.',
+    'IMO D.',
+    'I think D is the right call.',
+    'Our take: ship D.',
+])
+def test_a_first_person_stance_is_stripped_too(stance):
+    text, removed = crew.strip_recommendation(f'Fit: 4 of 5 gates pass.\n{stance}\nRisk: one open item.')
+    assert removed == 1
+    assert stance not in text and 'Fit: 4 of 5 gates pass.' in text and 'Risk: one open item.' in text
+
+
+def test_a_paraphrase_with_no_first_person_is_the_documented_limit():
+    # Not caught by design; the tool description and the skill say so.
+    text, removed = crew.strip_recommendation('Option D is clearly the better one.')
+    assert removed == 0 and text == 'Option D is clearly the better one.'
+
+
+
 def test_flipping_the_recommendation_changes_nothing_a_seat_sees():
     one = StubService(answers={'amy': framed('UNSOUND')})
     two = StubService(answers={'amy': framed('UNSOUND')})
@@ -178,7 +201,7 @@ def test_tier_two_card_carries_state_and_one_action(rig, card):
     task_id = card(body='Question: ship it?', review='crew · residual risks: 2')
     out = crew.crew_ask(rig.service, 's', proposal_id=task_id, state_only=True)
     assert out['ok'] and out['review']['tier'] == 2
-    assert out['review']['label'] == 'Review: crew · not run'
+    assert out['review']['label'] == 'Review: crew · residual risks: 2 · not run'
     assert out['review']['action'] == {'type': 'button', 'label': 'Run crew review', 'run': f'crew {task_id}'}
 
 
@@ -214,7 +237,7 @@ def test_round_is_recorded_on_the_card_and_degrades_the_label(rig, card):
     assert comments and comments[-1].author == 'crew' and 'crew-round' in comments[-1].body
 
     again = crew.crew_ask(rig.service, proposal_id=task_id, state_only=True)
-    assert again['review']['label'] == 'Review: crew 1/2 · 1 missing'
+    assert again['review']['label'] == 'Review: crew 1/2 · 1 missing · residual risks: 2'
     assert again['review']['action']['run'] == f'crew {task_id}'
 
 
@@ -236,15 +259,96 @@ def test_unknown_proposal_is_an_error_not_a_round(rig):
     assert out['ok'] is False and out['error'] == 'unknown_proposal'
 
 
+# --- the producer: the tier writes the label onto the card -----------------
+
+def _card_body(rig, task_id):
+    with rig.host.connection() as conn:
+        return rig.host.get_task(conn, task_id).body
+
+
+def test_the_tier_argument_writes_the_label_a_presentation_reads(rig, card):
+    task_id = card(body='Lane: implementation\nQuestion: ship it?')
+    out = crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=2, residual_risks=2, state_only=True)
+    assert out['ok'] and out['changed'] is True
+    assert out['line'] == 'Review: crew · residual risks: 2'
+    assert out['review']['label'] == 'Review: crew · residual risks: 2 · not run'
+    assert out['review']['action']['run'] == f'crew {task_id}'
+    body = _card_body(rig, task_id)
+    assert body.count('Review:') == 1 and 'Review: crew · residual risks: 2' in body
+    assert body.endswith('Question: ship it?')
+
+    # The presentation is now reachable: the same read the desktop action is built from.
+    state = crew.crew_ask(rig.service, 's', proposal_id=task_id, state_only=True)
+    assert state['review']['tier'] == 2
+    assert state['review']['label'] == 'Review: crew · residual risks: 2 · not run'
+    assert state['review']['action']['run'] == f'crew {task_id}'
+
+
+def test_tier_zero_writes_none_and_carries_no_action(rig, card):
+    task_id = card(body='typo fix')
+    out = crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=0, state_only=True)
+    assert out['ok'] and out['review']['tier'] == 0 and out['review']['action'] is None
+    assert out['review']['label'] == 'Review: none'
+    assert _card_body(rig, task_id).startswith('Review: none')
+
+
+def test_classifying_twice_writes_nothing_and_a_new_tier_replaces_in_place(rig, card):
+    task_id = card(body='Question: ship it?')
+    first = crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=1, residual_risks=1, state_only=True)
+    assert first['changed'] is True and first['review']['label'] == 'Review: self · residual risks: 1'
+    again = crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=1, residual_risks=1, state_only=True)
+    assert again['changed'] is False
+    escalated = crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=2, residual_risks=1, state_only=True)
+    assert escalated['changed'] is True and escalated['review']['tier'] == 2
+    body = _card_body(rig, task_id)
+    assert body.count('Review:') == 1 and body.startswith('Review: crew · residual risks: 1\n\nQuestion')
+
+
+def test_no_tier_writes_nothing_an_unclassified_card_stays_unclassified(rig, card):
+    task_id = card(body='not a presentation')
+    out = crew.crew_ask(rig.service, 's', proposal_id=task_id, state_only=True)
+    assert out['review']['route'] is None and out['review']['label'] is None
+    assert out['review']['action'] is None
+    assert _card_body(rig, task_id) == 'not a presentation'
+
+
+def test_an_invalid_tier_is_an_error_not_a_label(rig, card):
+    task_id = card(body='proposal')
+    for bad in (3, 'crew', -1):
+        out = crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=bad)
+        assert out['ok'] is False and out['error'] == 'invalid_tier', (bad, out)
+    assert _card_body(rig, task_id) == 'proposal'
+
+
+def test_the_round_label_carries_the_residual_count_and_the_tally(rig, card):
+    task_id = card(body='proposal')
+    crew.crew_ask(rig.service, 's', proposal_id=task_id, tier=2, residual_risks=3, state_only=True)
+    stub = StubService(answers={'amy': framed('UNSOUND')}, failing={'bender'}, host=rig.host)
+    stub.roster = {'amy': {}, 'bender': {}}
+    out = crew.crew_ask(stub, 's', proposal_id=task_id, wait_seconds=1)
+    assert out['text'].startswith('Review: crew 1/2 · 1 missing · residual risks: 3')
+    assert out['review']['label'] == 'Review: crew 1/2 · 1 missing · residual risks: 3'
+    assert out['label'] == 'crew 1/2 · 1 missing'
+    again = crew.crew_ask(rig.service, proposal_id=task_id, state_only=True)
+    assert again['review']['label'] == 'Review: crew 1/2 · 1 missing · residual risks: 3'
+
+
+
 # --- the tool surface -----------------------------------------------------
 
 def test_tool_schema_and_handler_route_the_proposal_id(rig, card):
     from hermes_teammates.teammates_tools import SPECS, handler, schema
     assert 'crew_ask' in SPECS and 'proposal_id' in schema('crew_ask')['parameters']['properties']
+    props = schema('crew_ask')['parameters']['properties']
+    assert props['tier']['enum'] == [0, 1, 2] and 'residual_risks' in props
     task_id = card(body='proposal', review='crew')
     call = handler('crew_ask', lambda: rig.service)
     out = json.loads(call({'proposal_id': task_id, 'state_only': True}, session_id='s'))
     assert out['ok'] and out['review']['action']['run'] == f'crew {task_id}'
+    # The producer is reachable through the tool surface, not only from Python.
+    produced = json.loads(call({'proposal_id': task_id, 'tier': 2, 'residual_risks': 4,
+                               'state_only': True}, session_id='s'))
+    assert produced['ok'] and produced['review']['label'] == 'Review: crew · residual risks: 4 · not run'
     assert json.loads(call({}, session_id='s'))['error'] == 'no_question'
 
 

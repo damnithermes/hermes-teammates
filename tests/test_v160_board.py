@@ -11,6 +11,19 @@ import pytest
 STEPS = [{'title': 'Research', 'teammate': 'worker'}, {'title': 'Write', 'teammate': 'other'}]
 
 
+def test_the_implicit_board_resolves_inside_the_isolated_home(rig):
+    """A test run must never touch the board the ambient environment points at.
+
+    A dispatcher or worker shell carries HERMES_KANBAN_DB/HERMES_KANBAN_BOARD (and sometimes
+    HERMES_KANBAN_HOME); the suite drops them and pins the kanban home into the tmp tree.
+    """
+    import os
+    from hermes_cli import kanban_db
+    path = kanban_db.kanban_db_path()
+    assert str(path).startswith(os.environ['HERMES_KANBAN_HOME']), path
+    assert 'HERMES_KANBAN_DB' not in os.environ and 'HERMES_KANBAN_BOARD' not in os.environ
+
+
 @pytest.fixture
 def boards(rig, monkeypatch, tmp_path):
     from tools import kanban_tools  # register real core handlers

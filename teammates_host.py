@@ -314,6 +314,11 @@ class HermesHost:
         add = getattr(self.kanban, 'add_comment', None)
         return add(conn, task_id, author, body) if callable(add) else False
 
+    def edit_task(self, conn, task_id, **kwargs):
+        """Edit a card's fields. The crew review label lives in the card body."""
+        edit = getattr(self.kanban, 'edit_task', None)
+        return edit(conn, task_id, **kwargs) if callable(edit) else False
+
     def block_task(self, conn, task_id, **kwargs):
         return self.kanban.block_task(conn, task_id, **kwargs)
 

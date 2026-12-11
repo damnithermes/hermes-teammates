@@ -17,6 +17,13 @@ if os.environ.get('HERMES_SOURCE'):
 @pytest.fixture(autouse=True)
 def hermes_home(monkeypatch, tmp_path):
     monkeypatch.setenv('HERMES_HOME', str(tmp_path / 'hermes'))
+    # The board does not follow HERMES_HOME alone: kanban_home() reads HERMES_KANBAN_HOME and otherwise
+    # falls back to the default Hermes root. Pin it into the tmp tree so the implicit board can never be
+    # whatever the *ambient* environment points at — a dispatcher/worker shell carries HERMES_KANBAN_DB,
+    # HERMES_KANBAN_BOARD and sometimes HERMES_KANBAN_HOME, and a test run must not touch that board.
+    # The DB and board pins are dropped so the null-board fallback the contracts assert still resolves
+    # through the isolated home.
+    monkeypatch.setenv('HERMES_KANBAN_HOME', str(tmp_path / 'kanban'))
     monkeypatch.delenv('HERMES_KANBAN_DB', raising=False)
     monkeypatch.delenv('HERMES_KANBAN_BOARD', raising=False)
 

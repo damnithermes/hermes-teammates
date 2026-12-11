@@ -47,11 +47,28 @@ _ANSWER_FRAME = (
 
 # A line that states the presenter's own recommendation. The crew is blind to it:
 # the gate's whole value is that the verdicts are not anchored by the author.
+# Two families, because authors phrase it both ways: a labelled line
+# ("Recommendation: …", "My view: …") and a bare first-person stance
+# ("I'd go with option D.", "We lean toward D."). A paraphrase that names neither
+# ("Option D is clearly right") is not caught; `strip_recommendation` returns the
+# count it removed so the caller can see how much it took, and the tool
+# description says where the limit is.
 _RECOMMENDATION = re.compile(
-    r'^\s*(?:[-*#>\s]*)(?:\*\*)?(?:hermes\'?s?|my|our)?\s*(?:recommendation|recommend(?:ed|s)?|'
-    r'i recommend|we recommend)\b.*$',
+    r'^\s*(?:[-*#>\s]*)(?:\*\*)?(?:'
+    r'(?:hermes\'?s?|my|our|the)?\s*recommendation'
+    r'|(?:i|we)\s+recommend'
+    r'|(?:i|we)[’\']?d\s+(?:go|take|pick|choose|ship|prefer|lean|buy|adopt)'
+    r'|(?:i|we)\s+(?:would|will)\s+(?:go|take|pick|choose|ship|prefer|lean|buy|adopt)'
+    r'|(?:i|we)\s+(?:suggest|favor|favour|prefer|lean|think|believe|reckon|vote)'
+    r'|(?:my|our)\s+(?:view|take|call|read|vote)'
+    r'|in\s+my\s+(?:view|opinion|judg?ment)'
+    r'|imo\b'
+    r')\b.*$',
     re.IGNORECASE | re.MULTILINE,
 )
+
+# "residual risks: 2" inside the Review line, as the gate's label writes it.
+_RESIDUAL = re.compile(r'residual\s+risks?\s*:\s*(\d+|unstated)', re.IGNORECASE)
 
 # The round marker in a card comment. Everything the next read needs is on the
 # comment, so no second store exists.
@@ -261,17 +278,121 @@ def review_route(body):
     """The gate route a card declares: none (Tier 0), self (Tier 1) or crew (Tier 2).
 
     Returns None when the card carries no `Review:` line at all — an unpresented
-    card, which carries no action either.
+    card, which carries no action either. The declared `residual risks: n` is read
+    from the same line, because the gate's label carries it.
     """
     match = _REVIEW_LINE.search(body or '')
     if not match:
         return None
     value = match.group(1).strip()
     lowered = value.lower()
-    for route in ('none', 'self', 'crew'):
-        if lowered.startswith(route):
-            return {'route': route, 'declared': value}
-    return {'route': 'none', 'declared': value}
+    route = 'none'
+    for candidate in ('none', 'self', 'crew'):
+        if lowered.startswith(candidate):
+            route = candidate
+            break
+    risks = _RESIDUAL.search(value)
+    return {'route': route, 'declared': value,
+            'residual_risks': (risks.group(1) if risks else None)}
+
+
+_TIER_ROUTE = {0: 'none', 1: 'self', 2: 'crew'}
+
+
+def canonical_review_line(tier, residual_risks=None):
+    """The gate's label line for a tier: `Review: self · residual risks: 2`.
+
+    Tier 0 is `Review: none` with no risk count — the gate's label has nothing to
+    count when no review is owed. `unstated` is written when the caller gave no
+    number, so the line never invents a zero.
+    """
+    route = _TIER_ROUTE[int(tier)]
+    if route == 'none':
+        return 'Review: none'
+    risks = 'unstated' if residual_risks is None else str(int(residual_risks))
+    return f'Review: {route} · residual risks: {risks}'
+
+
+def replace_review_line(body, line):
+    """Put `line` in place of the card's `Review:` line. Returns (body, changed).
+
+    One line only: an existing line is replaced in place (its position kept), and a
+    card with none gets the line above its body. Writing it twice changes nothing.
+    """
+    body = body or ''
+    lines = body.split('\n')
+    for index, existing in enumerate(lines):
+        if _REVIEW_LINE.match(existing):
+            if existing.strip() == line:
+                return body, False
+            lines[index] = line
+            return '\n'.join(lines), True
+    return (f'{line}\n\n{body}' if body else line), True
+
+
+def review_label(route, residual_risks, recorded=None, stale=False):
+    """The presentation label, in the gate's own wording.
+
+    `Review: none` · `Review: self · residual risks: 2` ·
+    `Review: crew · residual risks: 2 · not run` ·
+    `Review: crew 3/4 · 1 missing · residual risks: 2` after a recorded round.
+    """
+    if route is None:
+        return None
+    if route == 'none':
+        return 'none'
+    risks = residual_risks or 'unstated'
+    tail = f' · residual risks: {risks}'
+    if recorded and recorded.get('label'):
+        label = recorded['label'] + tail
+        if stale:
+            label += ' · stale, proposal changed since'
+        return label
+    if route == 'self':
+        return f'self{tail}'
+    return f'crew{tail} · not run'
+
+
+def classify_proposal(service, task_id, tier, residual_risks=None, board=None):
+    """Write the gate's `Review:` label onto the card — the producer for the trigger.
+
+    Nothing else writes that line, so a presentation had no state to read. `tier`
+    is the classification the presenter made (0, 1 or 2); `residual_risks` is the
+    count the gate's label asks for. Idempotent: the same tier and count write
+    nothing the second time.
+    """
+    try:
+        tier = int(tier)
+    except (TypeError, ValueError):
+        return error('invalid_tier', f'tier must be 0 (none), 1 (self) or 2 (crew), not {tier!r}.')
+    if tier not in _TIER_ROUTE:
+        return error('invalid_tier', f'tier must be 0 (none), 1 (self) or 2 (crew), not {tier!r}.')
+
+    proposal = read_proposal(service, task_id, board)
+    if not proposal.get('ok'):
+        return proposal
+    line = canonical_review_line(tier, residual_risks)
+    body, changed = replace_review_line(proposal['evidence'], line)
+    if changed:
+        try:
+            with service._connection(board) as conn:
+                written = service.host.edit_task(conn, task_id, body=body)
+        except Exception as exc:
+            return error('classify_failed', str(exc)[:500])
+        if not written:
+            return error('classify_failed',
+                         'This build cannot edit the card body, so the review label was not written.')
+        proposal = read_proposal(service, task_id, board)
+        if not proposal.get('ok'):
+            return proposal
+
+    state = proposal['state']
+    return {'ok': True, 'proposal': proposal['proposal'], 'version': proposal['version'],
+            'title': proposal['title'], 'changed': changed, 'line': line,
+            'review': {'route': state['route'], 'tier': state['tier'],
+                       'label': (f"Review: {state['label']}" if state['label'] else None),
+                       'action': state['action']},
+            'text': (f"Review: {state['label']}" if state['label'] else '')}
 
 
 def _recorded_round(comments):
@@ -316,22 +437,16 @@ def read_proposal(service, task_id, board=None):
     route = review_route(body)
     recorded = _recorded_round(comments)
 
-    state = {'route': None, 'tier': None, 'label': None, 'action': None, 'stale': False}
+    state = {'route': None, 'tier': None, 'label': None, 'action': None, 'stale': False,
+             'residual_risks': None}
     if route is not None:
         state['route'] = route['route']
         state['tier'] = {'none': 0, 'self': 1, 'crew': 2}[route['route']]
-        if recorded and recorded.get('label'):
-            state['stale'] = recorded.get('version') != version
-            state['label'] = recorded['label']
-            if state['stale']:
-                # The recorded round belongs to another version of the proposal.
-                state['label'] += ' · stale, proposal changed since'
-        elif route['route'] == 'none':
-            state['label'] = 'none'
-        elif route['route'] == 'self':
-            state['label'] = 'self · crew not run'
-        else:
-            state['label'] = 'crew · not run'
+        state['residual_risks'] = route['residual_risks']
+        stale = bool(recorded and recorded.get('label')
+                     and recorded.get('version') != version)
+        state['stale'] = stale
+        state['label'] = review_label(route['route'], route['residual_risks'], recorded, stale)
         if route['route'] != 'none':
             # Tier 1 and Tier 2 both carry the action: a Tier 1 can be escalated
             # in one tap. Tier 0 carries none — the absence is the signal.
@@ -363,7 +478,8 @@ def record_round(service, task_id, payload, text, board=None):
 
 
 def crew_ask(service, session_id=None, question=None, seats=None, evidence='', wait_seconds=30,
-             proposal_id=None, board=None, record=True, state_only=False):
+             proposal_id=None, board=None, record=True, state_only=False,
+             tier=None, residual_risks=None):
     """One-round crew ask: assign every seat, wait, return one ruling per seat.
 
     With proposal_id the proposal is read off its card and the round is recorded
@@ -374,13 +490,25 @@ def crew_ask(service, session_id=None, question=None, seats=None, evidence='', w
 
     state_only reads the proposal and returns its review state and action
     without dispatching a round: that is what a proposal presentation carries.
+
+    tier (0, 1 or 2) is the producer: it writes the gate's `Review:` line onto the
+    card first, so the presentation has a state to read. `residual_risks` is the
+    count the gate's label carries. Without tier nothing is written — a card
+    nobody classified stays unclassified rather than being silently labelled.
     """
-    proposal, removed = None, 0
+    proposal, removed, classified = None, 0, None
     if proposal_id:
+        if tier is not None:
+            classified = classify_proposal(service, proposal_id, tier, residual_risks, board)
+            if not classified.get('ok'):
+                return classified
         proposal = read_proposal(service, proposal_id, board)
         if not proposal.get('ok'):
             return proposal
         if state_only:
+            if classified is not None:
+                # classify_proposal already answered exactly this shape, `changed` included.
+                return classified
             state = proposal['state']
             return {'ok': True, 'proposal': proposal['proposal'], 'version': proposal['version'],
                     'title': proposal['title'],
@@ -416,18 +544,24 @@ def crew_ask(service, session_id=None, question=None, seats=None, evidence='', w
                for seat in seats]
     values = {'ok': True, 'seats': list(seats), 'results': results,
               'label': tally(results), 'blind': {'removed_lines': removed}}
+    if classified is not None:
+        values['changed'] = classified.get('changed')
+        values['line'] = classified.get('line')
 
     if proposal:
         state = proposal['state']
+        risks = state.get('residual_risks')
+        labelled = values['label'] + (f' · residual risks: {risks}' if risks else '')
         values['proposal'] = proposal['proposal']
         values['version'] = proposal['version']
         values['review'] = {
             'route': state['route'],
             'tier': state['tier'],
-            'label': f"Review: {values['label']}",
+            'label': f"Review: {labelled}",
             'action': state['action'],
+            'residual_risks': risks,
         }
-        values['text'] = render_round(results, header=f"Review: {values['label']}")
+        values['text'] = render_round(results, header=f"Review: {labelled}")
         if record:
             payload = {'proposal': proposal['proposal'], 'version': proposal['version'],
                        'label': values['label'], 'created_at': int(time.time()),
